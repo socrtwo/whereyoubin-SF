@@ -227,18 +227,30 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Sign Windows binaries with Azure Trusted Signing
+        id: sign
         if: vars.AZURE_TENANT_ID != ''
+        # A signing problem must not drop the installer from the release:
+        # v1.0.7 shipped with no Windows asset because this step failed and
+        # the upload below was skipped. Fall through and warn instead.
+        continue-on-error: true
         uses: azure/trusted-signing-action@v0.5.1
         with:
           endpoint: ${{ vars.TS_ENDPOINT }}
           trusted-signing-account-name: ${{ vars.TS_ACCOUNT_NAME }}
           certificate-profile-name: ${{ vars.TS_CERT_PROFILE }}
           files-folder: dist
-          files-folder-filter: exe
+          # Pake emits an .msi (the loop above moves *.msi first); signing
+          # only "exe" left nothing to sign.
+          files-folder-filter: exe,msi
           files-folder-recurse: true
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
+
+      - name: Warn if the Windows installer is unsigned
+        if: steps.sign.outcome == 'failure'
+        shell: bash
+        run: echo "::warning::Azure Trusted Signing failed - the Windows installer in this release is UNSIGNED. See SIGNING.md."
 
       - uses: actions/upload-artifact@v4
         with:
