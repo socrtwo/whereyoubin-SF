@@ -160,7 +160,7 @@ installers for every target and attaches them to a GitHub Release:
 | Windows    | `windows-latest`  | Pake (Tauri)            | `*.msi` / `*.exe`        |
 | macOS      | `macos-latest` ×2 | Pake — x64 + arm64      | `*-x86_64-apple-darwin.dmg`, `*-aarch64-apple-darwin.dmg` |
 | Linux      | `ubuntu-latest`   | Pake                    | `*.AppImage` + `*.deb`   |
-| Android    | `ubuntu-latest`   | Bubblewrap (TWA)        | `*.apk` (+ `*.aab` for Play) |
+| Android    | `ubuntu-latest`   | Bubblewrap (TWA)        | `travellog-android-*.apk` (only when the signing secrets are set) + `travellog-android-*.zip` (PWA) |
 | iOS        | `macos-latest`    | PWABuilder iOS template | `travellog-ios-xcode-*.zip` (build locally in Xcode) |
 
 Trigger it either way:
@@ -185,10 +185,21 @@ GitHub Actions OIDC federated credentials — no client secrets in the repo and
 no certificate ever lands on the CI runner. The signing step in the `windows`
 job of [`release.yml`](.github/workflows/release.yml) is a graceful no-op
 (`if: vars.AZURE_TENANT_ID != ''`) until the Azure repo Variables are set, so
-unsigned builds still produce a working `.exe`. macOS and mobile artifacts
+unsigned builds still produce a working `.exe`. macOS and iOS artifacts
 remain unsigned. Setup and verification steps live in [`SIGNING.md`](SIGNING.md)
 (run `scripts/setup-azure-signing.sh` once in Azure Cloud Shell, then use the
 **Verify OIDC** workflow to confirm federation without consuming signing quota).
+
+The Android `.apk` is signed with one fixed, self-signed release key, so each
+release installs over the one before it. The `android` job builds the Trusted
+Web Activity unsigned ([`build-android-twa.sh`](.github/scripts/build-android-twa.sh))
+and then signs it ([`sign-android-apk.sh`](.github/scripts/sign-android-apk.sh))
+with the keystore held in four repository **Secrets**:
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEY_PASSWORD`. Until those are set no `.apk` is published (an unsigned
+APK cannot be installed) and the PWA `.zip` is the Android asset. The APK's
+version comes from the release tag: `v1.0.9` builds as version `1.0.9`,
+version code `10009`. Details are in [`SIGNING.md`](SIGNING.md#android-apk).
 
 ## Two product lines
 

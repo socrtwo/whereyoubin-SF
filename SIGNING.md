@@ -10,8 +10,10 @@ This repo reuses a **shared signing identity** (one Azure App Registration and
 one Trusted Signing certificate profile) that is used across socrtwo's
 projects, so there is no new certificate to buy or manage here.
 
-macOS and mobile artifacts in releases remain **unsigned** (Apple signing
+macOS and iOS artifacts in releases remain **unsigned** (Apple signing
 requires an Apple Developer Program membership; see the org-level notes).
+The Android `.apk` is signed separately, with a self-signed release keystore:
+see [Android APK](#android-apk) below.
 
 ## One-time setup
 
@@ -78,3 +80,55 @@ Get-AuthenticodeSignature .\YourApp-Setup.exe | Format-List
 Expect `Status: Valid`, an issuer including `Microsoft ID Verified CS EOC CA`,
 and a timestamp from `timestamp.acs.microsoft.com`. On macOS/Linux you can use
 `osslsigncode verify -in YourApp-Setup.exe`.
+
+## Android APK
+
+The `android` job of the release workflow builds the standalone app as a
+Trusted Web Activity with Bubblewrap and signs the APK with a release keystore
+held in repository **Secrets**. The same key signs every release, which is what
+lets Android install a new release over the previous one. It is a self-signed
+key: no certificate authority or fee is involved.
+
+### One-time setup
+
+1. Create a PKCS12 keystore with an RSA key under the alias `release`, and keep
+   a backup of it and its password. GitHub never gives a secret back, and a
+   lost key cannot be recreated.
+
+2. Add four repository **Secrets** under
+   **Settings → Secrets and variables → Actions → Secrets**:
+
+   | Secret | Value |
+   |---|---|
+   | `ANDROID_KEYSTORE_BASE64`   | the keystore file, base64-encoded (`base64 -w0 release.jks`) |
+   | `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
+   | `ANDROID_KEY_ALIAS`         | `release` |
+   | `ANDROID_KEY_PASSWORD`      | the key password (the keystore password, for PKCS12) |
+
+### Behaviour without the secrets
+
+No `.apk` is published. The build still runs, the signing step prints a
+warning, and the release carries the PWA `travellog-android-*.zip` as its
+Android asset. An unsigned APK is never published, because Android will not
+install one.
+
+### Verify the signature on a released .apk
+
+The signing step prints the certificate SHA-256 in the job log and the run
+summary. To check a downloaded APK:
+
+```bash
+apksigner verify --print-certs travellog-android-v1.0.9.apk
+```
+
+The `Signer #1 certificate SHA-256 digest` must be the same in every release.
+
+### Full-screen mode needs Digital Asset Links
+
+A Trusted Web Activity runs without the browser address bar only when the host
+vouches for the app. That takes a file at
+`https://<host>/.well-known/assetlinks.json` naming the package
+(`app.travellog.twa`) and the certificate SHA-256 above. For the default
+GitHub Pages address the host is `socrtwo.github.io`, so the file belongs in
+the `socrtwo.github.io` repository, not this one. Without it the app still
+works, but opens as a Chrome Custom Tab with the address bar showing.

@@ -273,54 +273,37 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - uses: android-actions/setup-android@v3
-
-      - name: Initialise signing keystore
-        run: |
-          mkdir -p twa
-          keytool -genkey -noprompt -v \
-            -keystore twa/android.keystore \
-            -storepass travellog -keypass travellog -alias travellog \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Travel Log, OU=Dev, O=Travel Log, L=Web, S=Web, C=US"
+        with:
+          # The action's default package list still includes the legacy
+          # "tools" package, which is gone from the Android SDK repository;
+          # asking for it makes sdkmanager exit 1 and fails the job before
+          # the build starts. build-tools 36.1.0 is the version the pinned
+          # Bubblewrap release (see build-android-twa.sh) runs zipalign from.
+          packages: platform-tools build-tools;36.1.0
 
       - name: Build a Trusted Web Activity with Bubblewrap
-        working-directory: twa
+        run: bash .github/scripts/build-android-twa.sh _twa/app-release-unsigned.apk
+
+      # The APK is published only when it can be signed with the release
+      # keystore from repository secrets. One fixed key is what lets each
+      # release install over the one before it; an unsigned APK cannot be
+      # installed at all, so without the secrets none is published and the
+      # PWA .zip from the android-pwa job is the Android asset.
+      - name: Sign the APK with the release keystore
         env:
-          BUBBLEWRAP_ACCEPT_LICENCES: "yes"
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          set -e
-          npm install -g @bubblewrap/cli
-
-          # Non-interactive init
-          cat > init.json <<JSON
-          {
-            "host":          "${{ env.STANDALONE_URL }}",
-            "name":          "${{ env.APP_NAME }}",
-            "packageId":     "app.travellog.twa",
-            "startUrl":      "/",
-            "display":       "standalone",
-            "themeColor":    "#0ea5e9",
-            "backgroundColor":"#0b1220",
-            "signingKeyPath":"./android.keystore",
-            "signingKeyAlias":"travellog"
-          }
-          JSON
-
-          bubblewrap init \
-            --manifest="${{ env.STANDALONE_URL }}manifest.webmanifest" \
-            --directory=. \
-            --skipPwaValidation || true
-
-          bubblewrap build \
-            --skipPwaValidation \
-            --signingKeyPath=./android.keystore \
-            --signingKeyAlias=travellog \
-            --skipSigning=false || true
-
-          mkdir -p ../dist
-          find . -maxdepth 3 -name "*.apk" -exec cp {} ../dist/ \; 2>/dev/null || true
-          find . -maxdepth 3 -name "*.aab" -exec cp {} ../dist/ \; 2>/dev/null || true
-          ls -lh ../dist/ || true
+          set -euo pipefail
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set, so no Android APK is published (an unsigned APK cannot be installed). Add the ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD repository secrets to publish a signed APK."
+            exit 0
+          fi
+          bash .github/scripts/sign-android-apk.sh \
+            _twa/app-release-unsigned.apk "dist/travellog-android-${RELEASE_TAG}.apk"
+          ls -lh dist/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -537,6 +520,6 @@ jobs:
             | **Windows** | `*.msi` (install) or `*.exe` (portable)                  |
             | **macOS**   | `*-x86_64-apple-darwin.dmg` + `*-aarch64-apple-darwin.dmg` |
             | **Linux**   | `*.AppImage` (portable) + `*.deb` (Debian/Ubuntu)        |
-            | **Android** | `travellog-android-*.zip` (install the PWA from Chrome); `*.apk` / `*.aab` when the TWA build succeeds |
+            | **Android** | `travellog-android-*.apk` (sideload; signed with the release key) when the TWA build succeeds, and `travellog-android-*.zip` (install the PWA from Chrome) |
             | **iOS**     | `travellog-ios-xcode-*.zip` (build + sign in Xcode)      |
             | **ChromeOS**| `travellog-chromeos-*.zip` (install the PWA from Chrome) |
